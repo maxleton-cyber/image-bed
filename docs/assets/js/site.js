@@ -148,7 +148,7 @@ function applyFilter() {
 }
 
 async function loadManifest() {
-  const res = await fetch("./images.json", { cache: "no-cache" });
+  const res = await fetch("/images.json", { cache: "no-cache" });
   if (!res.ok) {
     throw new Error(`无法加载 images.json (${res.status})`);
   }
