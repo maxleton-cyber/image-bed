@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-24T09:41:34.826Z",
+  "generatedAt": "2026-12-24T14:05:09.171Z",
   "images": [
     {
       "path": "image/26/8/v2-cd0203ac5f0f847f3f75e90e58546b42_r_2f989b103958eca182bffed6a13ab5d0.jpeg",
@@ -15,6 +15,11 @@
       "path": "image/26/8/41e44776b3b9cf115e0e5b93ece4abfc_177e45b3bac544acad307270e3104cc8.jpg",
       "name": "41e44776b3b9cf115e0e5b93ece4abfc_177e45b3bac544acad307270e3104cc8.jpg",
       "url": "https://img.maxleton.top/26/8/41e44776b3b9cf115e0e5b93ece4abfc_177e45b3bac544acad307270e3104cc8.jpg"
+    },
+    {
+      "path": "image/26/12/lucy_avater.jpg",
+      "name": "lucy_avater.jpg",
+      "url": "https://img.maxleton.top/26/12/lucy_avater.jpg"
     }
   ]
 }
