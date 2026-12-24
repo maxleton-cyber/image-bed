@@ -60,6 +60,15 @@ function json(data, status = 200, extraHeaders = {}) {
 function withCorsAndCache(response, options) {
   const opts = options || {};
   const headers = new Headers(response.headers);
+  // GitHub raw 会带上极严的 CSP（default-src 'none'），原样转发会导致页面无法加载 CSS/图片/脚本
+  const strip = [
+    "content-security-policy",
+    "content-security-policy-report-only",
+    "x-frame-options",
+    "x-xss-protection",
+    "clear-site-data",
+  ];
+  for (const name of strip) headers.delete(name);
   headers.set("Access-Control-Allow-Origin", "*");
   if (opts.cacheControl) headers.set("Cache-Control", opts.cacheControl);
   if (opts.contentType) headers.set("Content-Type", opts.contentType);
