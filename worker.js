@@ -57,11 +57,12 @@ function json(data, status = 200, extraHeaders = {}) {
   });
 }
 
-function withCorsAndCache(response, { cacheControl, contentType } = {}) {
+function withCorsAndCache(response, options) {
+  const opts = options || {};
   const headers = new Headers(response.headers);
   headers.set("Access-Control-Allow-Origin", "*");
-  if (cacheControl) headers.set("Cache-Control", cacheControl);
-  if (contentType) headers.set("Content-Type", contentType);
+  if (opts.cacheControl) headers.set("Cache-Control", opts.cacheControl);
+  if (opts.contentType) headers.set("Content-Type", opts.contentType);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -420,23 +421,21 @@ export default {
       });
     }
 
+    // GitHub raw 没有目录索引：/admin/ → /admin/index.html
     if (pathname === "/" || pathname === "") {
       pathname = "/index.html";
+    } else if (pathname.endsWith("/")) {
+      pathname = `${pathname}index.html`;
+    } else if (!pathname.split("/").pop().includes(".")) {
+      pathname = `${pathname}/index.html`;
     }
 
     const githubUrl = `${RAW_BASE}/docs${pathname}${url.search}`;
     const upstream = await fetch(githubUrl, {
-      cf: { cacheTtl: 300, cacheEverything: true },
+      cf: { cacheTtl: 60, cacheEverything: true },
     });
 
     if (!upstream.ok) {
-      if (upstream.status === 404 && !pathname.includes(".")) {
-        const indexRes = await fetch(`${RAW_BASE}/docs/index.html`);
-        return withCorsAndCache(indexRes, {
-          cacheControl: "public, max-age=300",
-          contentType: "text/html; charset=utf-8",
-        });
-      }
       return withCorsAndCache(upstream, {
         cacheControl: "public, max-age=60",
         contentType: contentTypeFor(pathname),
@@ -444,7 +443,7 @@ export default {
     }
 
     return withCorsAndCache(upstream, {
-      cacheControl: pathname.endsWith(".html") ? "public, max-age=300" : "public, max-age=3600",
+      cacheControl: pathname.endsWith(".html") ? "public, max-age=60" : "public, max-age=3600",
       contentType: contentTypeFor(pathname),
     });
   },
