@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="MaxLeton's Image Gallery — browse images and copy URL / HTML / Markdown."
+    />
+    <title>MaxLeton's Image Gallery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./assets/css/site.css" />
+  </head>
+  <body>
+    <header class="mast">
+      <p class="mast__stamp">personal cdn · studio</p>
+      <h1 class="mast__brand">MaxLeton's Image Gallery</h1>
+      <p class="mast__line">错位相片墙 · 点开复制引用</p>
+    </header>
+
+    <main>
+      <section class="rail" aria-label="筛选">
+        <p class="rail__count" id="count">加载中…</p>
+        <label class="rail__search">
+          <span class="visually-hidden">搜索文件名</span>
+          <input
+            id="search"
+            type="search"
+            placeholder="搜索文件名或路径…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+      </section>
+
+      <section class="deck" id="deck" aria-live="polite"></section>
+      <p class="void" id="void" hidden>没有匹配的图片。换个关键词试试。</p>
+    </main>
+
+    <dialog class="viewer" id="viewer" aria-labelledby="viewer-title">
+      <div class="viewer__shell">
+        <button class="viewer__x" type="button" id="viewer-close" aria-label="关闭">
+          <span aria-hidden="true">×</span>
+        </button>
+
+        <div class="viewer__stage">
+          <img id="viewer-img" alt="" />
+        </div>
+
+        <div class="viewer__side">
+          <h2 class="viewer__title" id="viewer-title">引用代码</h2>
+          <p class="viewer__path" id="viewer-path"></p>
+
+          <div class="snip">
+            <div class="snip__bar">
+              <span>直链 URL</span>
+              <button type="button" data-copy="url">复制</button>
+            </div>
+            <code id="code-url"></code>
+          </div>
+
+          <div class="snip">
+            <div class="snip__bar">
+              <span>HTML</span>
+              <button type="button" data-copy="html">复制</button>
+            </div>
+            <code id="code-html"></code>
+          </div>
+
+          <div class="snip">
+            <div class="snip__bar">
+              <span>Markdown</span>
+              <button type="button" data-copy="md">复制</button>
+            </div>
+            <code id="code-md"></code>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="./assets/js/site.js" type="module"></script>
+  </body>
+</html>

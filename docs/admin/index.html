@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Upload · MaxLeton's Image Gallery</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./admin.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="head">
+        <p class="head__stamp">admin · upload</p>
+        <h1 class="head__title">MaxLeton's Image Gallery</h1>
+        <p class="head__line">密码或谷歌验证器二选一登录，上传时可自定义文件名。</p>
+      </header>
+
+      <section class="card" id="login-panel">
+        <h2 class="card__title">登录</h2>
+        <p class="card__hint" id="methods-hint">检测可用登录方式…</p>
+
+        <div class="tabs" role="tablist" aria-label="登录方式">
+          <button type="button" class="tabs__btn is-active" data-method="password" id="tab-password">
+            后台密码
+          </button>
+          <button type="button" class="tabs__btn" data-method="totp" id="tab-totp">谷歌验证器</button>
+        </div>
+
+        <form id="login-form" class="form">
+          <label class="field" id="password-field">
+            <span>密码</span>
+            <input id="password" type="password" autocomplete="current-password" />
+          </label>
+          <label class="field" id="totp-field" hidden>
+            <span>6 位验证码</span>
+            <input id="totp" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" />
+          </label>
+          <button class="btn" type="submit">登录</button>
+          <p class="msg" id="login-msg" hidden></p>
+        </form>
+      </section>
+
+      <section class="card" id="upload-panel" hidden>
+        <div class="card__row">
+          <h2 class="card__title">上传图片</h2>
+          <button type="button" class="btn btn--ghost" id="logout">退出</button>
+        </div>
+
+        <form id="upload-form" class="form">
+          <label class="field">
+            <span>选择图片</span>
+            <input id="file" type="file" accept="image/*,.svg" required />
+          </label>
+          <label class="field">
+            <span>自定义文件名（可选，可含扩展名）</span>
+            <input id="name" type="text" placeholder="例如 sunset.jpg" spellcheck="false" />
+          </label>
+          <button class="btn" type="submit">上传到仓库</button>
+          <p class="msg" id="upload-msg" hidden></p>
+        </form>
+
+        <div class="result" id="result" hidden>
+          <h3 class="result__title">上传成功</h3>
+          <p class="result__path" id="result-path"></p>
+          <div class="snip">
+            <div class="snip__bar">
+              <span>URL</span>
+              <button type="button" data-copy="url">复制</button>
+            </div>
+            <code id="result-url"></code>
+          </div>
+          <div class="snip">
+            <div class="snip__bar">
+              <span>HTML</span>
+              <button type="button" data-copy="html">复制</button>
+            </div>
+            <code id="result-html"></code>
+          </div>
+          <div class="snip">
+            <div class="snip__bar">
+              <span>Markdown</span>
+              <button type="button" data-copy="md">复制</button>
+            </div>
+            <code id="result-md"></code>
+          </div>
+        </div>
+
+        <details class="totp-help">
+          <summary>绑定谷歌验证器</summary>
+          <p>登录后可获取 otpauth 链接，用 Authenticator 扫码或手动添加。</p>
+          <button type="button" class="btn btn--ghost" id="fetch-totp-uri">获取绑定链接</button>
+          <code class="totp-uri" id="totp-uri" hidden></code>
+        </details>
+      </section>
+    </main>
+
+    <script src="./admin.js" type="module"></script>
+  </body>
+</html>
