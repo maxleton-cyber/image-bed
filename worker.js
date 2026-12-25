@@ -483,39 +483,37 @@ async function handleApi(request, env) {
 }
 
 /**
- * 图片缓存必须挂在「访问 URL」(img.maxleton.top/...) 上，
- * 不能用 cf.cacheTtl 去缓存 GitHub raw 子请求——否则 purge 你的域名清不掉，删库后仍 200。
+ * 图片不走边缘长缓存、不用 caches.default。
+ * 原因：Cache-Control: max-age=一年 时，CDN 可能直接 HIT 且不再执行 Worker，
+ * 导致删库 + purge API / cache.delete 都无效（请求根本进不了 Worker）。
+ * 每次回源 GitHub；仓库没有 → 立刻 404。
  */
 async function serveImage(request, url, pathname, ctx) {
-  const cache = caches.default;
-  const cacheKey = new Request(`${url.origin}${pathname}`, { method: "GET" });
-
-  if (request.method === "GET" || request.method === "HEAD") {
-    const hit = await cache.match(cacheKey);
-    if (hit) return hit;
-  }
-
   const githubUrl = `${RAW_BASE}/image${pathname}?v=${ORIGIN_FETCH_VER}`;
   const upstream = await fetch(githubUrl, {
-    // 禁止按 GitHub URL 做边缘长缓存
     cf: { cacheTtl: 0, cacheEverything: true },
   });
 
+  // 顺带清掉本机房可能残留的 Cache API 条目（全局毒化条目需一次 Purge Everything）
+  ctx.waitUntil(
+    caches.default.delete(new Request(`${url.origin}${pathname}`, { method: "GET" })),
+  );
+
   if (!upstream.ok) {
-    return withCorsAndCache(upstream, {
+    const res = withCorsAndCache(upstream, {
       cacheControl: "no-store",
+      cdnCacheControl: "no-store",
     });
+    res.headers.set("X-Image-Source", "origin-miss");
+    return res;
   }
 
-  // 长缓存只进 Workers Cache API；CDN 层 no-store，避免 purge 域名 URL 清不掉双缓存
   const response = withCorsAndCache(upstream, {
-    cacheControl: "public, max-age=31536000",
+    // 禁止 CDN/浏览器长缓存，确保每次请求都进 Worker 并校验 GitHub
+    cacheControl: "no-store",
     cdnCacheControl: "no-store",
   });
-
-  if (request.method === "GET") {
-    ctx.waitUntil(cache.put(cacheKey, response.clone()));
-  }
+  response.headers.set("X-Image-Source", "origin");
   return response;
 }
 

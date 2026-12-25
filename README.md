@@ -66,15 +66,17 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 3. **GitHub 仓库 → Settings → Secrets and variables → Actions** 增加：`PURGE_SECRET`（同上）
 4. 部署最新 [`worker.js`](worker.js)
 
-### 手动清掉已失效但仍能打开的链接
+### 重要：曾用「一年长缓存」留下的毒化链接
 
-Worker 部署后，在本机执行（把 SECRET 和 URL 换成你的）：
+若响应头有 `CF-Cache-Status: HIT` 且 `Age` 很大，说明 **CDN 在 Worker 之前就返回了旧响应**，请求进不了 Worker，所以 purge 接口也会像「没效果」。
 
-```bat
-curl -X POST "https://img.maxleton.top/api/internal/purge" -H "Authorization: Bearer 你的PURGE_SECRET" -H "Content-Type: application/json" -d "{\"urls\":[\"https://img.maxleton.top/_private/26/12/9638262542412214b30682e90962972b.jpg\"]}"
-```
+处理：
 
-说明：仅在 Cloudflare 控制台「按 URL 清除」往往清不掉 Workers `caches.default` 里的命中，必须走上述接口或等 Action 自动调用。
+1. 部署**不再长缓存图片**的最新 `worker.js`（图片 `Cache-Control: no-store`，每次回源 GitHub）
+2. **做一次** Cloudflare → Caching → **Purge Everything**（仅这一次，用来清掉历史上缓存一年的旧链接）
+3. 无痕窗口再访问已删链接，应 404
+
+之后删图会立刻 404（每次都进 Worker 查 GitHub），不必再依赖 Purge Everything。
 
 ## GitHub Pages
 
