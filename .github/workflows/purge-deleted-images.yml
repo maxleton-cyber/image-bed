@@ -1,0 +1,87 @@
+name: Purge deleted image cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "image/**"
+  workflow_dispatch:
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Collect deleted image URLs and purge Cloudflare
+        env:
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CDN_ORIGIN: https://img.maxleton.top
+        run: |
+          set -euo pipefail
+
+          if [ -z "${CLOUDFLARE_ZONE_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "缺少 CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN，跳过 purge（请在仓库 Secrets 中配置）"
+            exit 0
+          fi
+
+          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            echo "没有父提交，跳过"
+            exit 0
+          fi
+
+          python3 <<'PY'
+          import json, os, subprocess, urllib.parse, urllib.request
+
+          zone = os.environ["CLOUDFLARE_ZONE_ID"]
+          token = os.environ["CLOUDFLARE_API_TOKEN"]
+          origin = os.environ["CDN_ORIGIN"].rstrip("/")
+          image_ext = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".avif", ".ico")
+
+          diff = subprocess.check_output(
+              ["git", "diff", "--name-only", "--diff-filter=D", "HEAD^", "HEAD", "--", "image/"],
+              text=True,
+          )
+          deleted = [
+              line.strip()
+              for line in diff.splitlines()
+              if line.startswith("image/") and line.lower().endswith(image_ext)
+          ]
+
+          if not deleted:
+              print("本次推送没有删除图片，跳过 purge")
+              raise SystemExit(0)
+
+          urls = []
+          for path in deleted:
+              relative = path[len("image/") :]
+              encoded = "/".join(urllib.parse.quote(part) for part in relative.split("/"))
+              urls.append(f"{origin}/{encoded}")
+
+          print(f"将按 URL purge {len(urls)} 个缓存（不会清全站）：")
+          for u in urls:
+              print(f" - {u}")
+
+          def purge(chunk):
+              req = urllib.request.Request(
+                  f"https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache",
+                  data=json.dumps({"files": chunk}).encode(),
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req) as resp:
+                  body = json.load(resp)
+              if not body.get("success"):
+                  raise SystemExit(f"Cloudflare purge 失败: {body}")
+              print("ok", body.get("result"))
+
+          for i in range(0, len(urls), 30):
+              purge(urls[i : i + 30])
+          PY

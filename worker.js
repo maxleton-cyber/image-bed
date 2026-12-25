@@ -429,11 +429,22 @@ export default {
 
     if (IMAGE_EXT.test(pathname)) {
       const githubUrl = `${RAW_BASE}/image${pathname}${url.search}`;
+      // 仅缓存成功响应；404 不进长缓存，删除并 purge 后可立刻失效
       const upstream = await fetch(githubUrl, {
-        cf: { cacheTtl: 31536000, cacheEverything: true },
+        cf: {
+          cacheTtl: 31536000,
+          cacheTtlByStatus: { "200-299": 31536000, "404": 0, "500-599": 0 },
+          cacheEverything: true,
+        },
       });
+      if (!upstream.ok) {
+        return withCorsAndCache(upstream, {
+          cacheControl: "no-store",
+        });
+      }
       return withCorsAndCache(upstream, {
-        cacheControl: "public, max-age=31536000, immutable",
+        // 不用 immutable，便于删除后浏览器侧也能重新校验
+        cacheControl: "public, max-age=31536000",
       });
     }
 
