@@ -222,11 +222,13 @@ function sanitizeFilename(name, fallbackExt) {
   return raw;
 }
 
-function uploadPathFor(filename) {
+function uploadPathFor(filename, listed) {
   const now = new Date();
   const yy = String(now.getFullYear()).slice(-2);
   const m = String(now.getMonth() + 1);
-  return `image/${yy}/${m}/${filename}`;
+  // 不进图库的图片放在 image/_private/，清单生成会跳过该目录
+  if (listed) return `image/${yy}/${m}/${filename}`;
+  return `image/_private/${yy}/${m}/${filename}`;
 }
 
 function bytesToBase64(bytes) {
@@ -376,13 +378,17 @@ async function handleApi(request, env) {
       return json({ error: "文件名不合法，请使用字母数字、点、下划线，并带图片扩展名" }, 400);
     }
 
+    const listedRaw = String(form.get("listed") ?? "1").toLowerCase();
+    const listed = !(listedRaw === "0" || listedRaw === "false" || listedRaw === "off");
+
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const repoPath = uploadPathFor(filename);
+    const repoPath = uploadPathFor(filename, listed);
     const relative = repoPath.replace(/^image\//, "");
     const urlPath = `${CDN_ORIGIN}/${relative.split("/").map(encodeURIComponent).join("/")}`;
 
     try {
-      await githubPutFile(env, repoPath, bytes, `Upload ${filename} via admin`);
+      const visibility = listed ? "listed" : "unlisted";
+      await githubPutFile(env, repoPath, bytes, `Upload ${filename} (${visibility}) via admin`);
     } catch (error) {
       return json({ error: error instanceof Error ? error.message : "上传失败" }, 502);
     }
@@ -391,6 +397,7 @@ async function handleApi(request, env) {
       ok: true,
       path: repoPath,
       name: filename,
+      listed,
       url: urlPath,
       html: `<img src="${urlPath}" alt="${filename}" />`,
       markdown: `![${filename}](${urlPath})`,

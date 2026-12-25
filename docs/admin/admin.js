@@ -158,6 +158,8 @@ uploadForm.addEventListener("submit", async (event) => {
   form.set("file", file);
   const name = document.getElementById("name").value.trim();
   if (name) form.set("name", name);
+  const listed = document.getElementById("listed").checked;
+  form.set("listed", listed ? "1" : "0");
 
   try {
     const data = await api("/api/upload", { method: "POST", body: form });
@@ -169,8 +171,15 @@ uploadForm.addEventListener("submit", async (event) => {
     result.dataset.html = data.html;
     result.dataset.md = data.markdown;
     result.hidden = false;
-    showMsg(uploadMsg, "上传成功。清单将在 Actions 刷新后出现在图库。", true);
+    showMsg(
+      uploadMsg,
+      data.listed
+        ? "上传成功。清单刷新后会出现在图床网站。"
+        : "上传成功。已隐藏，不会出现在图床网站，引用链接仍可用。",
+      true,
+    );
     uploadForm.reset();
+    document.getElementById("listed").checked = true;
   } catch (error) {
     showMsg(uploadMsg, error instanceof Error ? error.message : "上传失败");
   }

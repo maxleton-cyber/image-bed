@@ -13,6 +13,8 @@ async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
+    // 后台「不显示在图床」的图片存放于此，不进入网站清单
+    if (entry.isDirectory() && entry.name === "_private") continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await walk(full)));
@@ -31,6 +33,7 @@ const images = files.map((full) => {
   return {
     path: repoPath,
     name,
+    listed: true,
     url: `${CDN_ORIGIN}/${relative.split("/").map(encodeURIComponent).join("/")}`,
   };
 });
