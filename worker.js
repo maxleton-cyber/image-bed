@@ -11,6 +11,8 @@
  * - TOTP_SECRET      (optional if ADMIN_PASSWORD set; base32)
  * - GITHUB_TOKEN     (repo contents:write)
  * - SESSION_SECRET   (random string for signing session tokens)
+ * - PURGE_SECRET     (Actions 调 /api/internal/purge 用)
+ * - CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN (可选，purge 时顺带打 Zone API)
  */
 const REPO = "maxleton-cyber/image-bed";
 const BRANCH = "main";
@@ -74,6 +76,10 @@ function withCorsAndCache(response, options) {
   headers.set("Access-Control-Allow-Origin", "*");
   if (opts.cacheControl) headers.set("Cache-Control", opts.cacheControl);
   if (opts.contentType) headers.set("Content-Type", opts.contentType);
+  if (opts.cdnCacheControl) {
+    headers.set("CDN-Cache-Control", opts.cdnCacheControl);
+    headers.set("Cloudflare-CDN-Cache-Control", opts.cdnCacheControl);
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -283,6 +289,51 @@ async function githubPutFile(env, repoPath, bytes, message) {
   return res.json();
 }
 
+async function purgeCdnUrls(env, urls) {
+  const cache = caches.default;
+  const results = [];
+  const files = [];
+
+  for (const raw of urls) {
+    let abs;
+    try {
+      abs = new URL(String(raw), CDN_ORIGIN).href;
+    } catch {
+      results.push({ url: String(raw), ok: false, error: "invalid url" });
+      continue;
+    }
+    if (!abs.startsWith(`${CDN_ORIGIN}/`) && abs !== CDN_ORIGIN) {
+      results.push({ url: abs, ok: false, error: "origin not allowed" });
+      continue;
+    }
+
+    const key = new Request(abs, { method: "GET" });
+    const removed = await cache.delete(key);
+    // 兼容部分边缘用带 query 的 key
+    await cache.delete(new Request(abs));
+    files.push(abs);
+    results.push({ url: abs, cacheApiDeleted: removed });
+  }
+
+  let zonePurge = null;
+  if (files.length && env.CLOUDFLARE_ZONE_ID && env.CLOUDFLARE_API_TOKEN) {
+    const resp = await fetch(
+      `https://api.cloudflare.com/client/v4/zones/${env.CLOUDFLARE_ZONE_ID}/purge_cache`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ files }),
+      },
+    );
+    zonePurge = await resp.json().catch(() => ({ success: false, status: resp.status }));
+  }
+
+  return { results, zonePurge };
+}
+
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -406,6 +457,28 @@ async function handleApi(request, env) {
     });
   }
 
+  if (path === "/api/internal/purge" && request.method === "POST") {
+    if (!env.PURGE_SECRET) return json({ error: "未配置 PURGE_SECRET" }, 503);
+    const auth = request.headers.get("Authorization") || "";
+    const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+    if (!timingSafeEqual(token, env.PURGE_SECRET)) {
+      return json({ error: "unauthorized" }, 401);
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "无效的 JSON" }, 400);
+    }
+    const urls = Array.isArray(body.urls) ? body.urls : [];
+    if (!urls.length) return json({ error: "urls 不能为空" }, 400);
+    if (urls.length > 100) return json({ error: "单次最多 100 个 URL" }, 400);
+
+    const out = await purgeCdnUrls(env, urls);
+    return json({ ok: true, ...out });
+  }
+
   return json({ error: "Not found" }, 404);
 }
 
@@ -434,8 +507,10 @@ async function serveImage(request, url, pathname, ctx) {
     });
   }
 
+  // 长缓存只进 Workers Cache API；CDN 层 no-store，避免 purge 域名 URL 清不掉双缓存
   const response = withCorsAndCache(upstream, {
     cacheControl: "public, max-age=31536000",
+    cdnCacheControl: "no-store",
   });
 
   if (request.method === "GET") {

@@ -14,36 +14,41 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
-      - name: Collect deleted image URLs and purge Cloudflare
+      - name: Collect deleted image URLs and purge via Worker
         env:
-          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PURGE_SECRET: ${{ secrets.PURGE_SECRET }}
           CDN_ORIGIN: https://img.maxleton.top
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
 
-          if [ -z "${CLOUDFLARE_ZONE_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "缺少 CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN，跳过 purge（请在仓库 Secrets 中配置）"
-            exit 0
-          fi
-
-          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
-            echo "没有父提交，跳过"
-            exit 0
+          if [ -z "${PURGE_SECRET:-}" ]; then
+            echo "::error::缺少仓库 Secret PURGE_SECRET（需与 Worker Secret 同名同值）"
+            exit 1
           fi
 
           python3 <<'PY'
-          import json, os, subprocess, urllib.parse, urllib.request
+          import json, os, subprocess, urllib.error, urllib.parse, urllib.request
 
-          zone = os.environ["CLOUDFLARE_ZONE_ID"]
-          token = os.environ["CLOUDFLARE_API_TOKEN"]
           origin = os.environ["CDN_ORIGIN"].rstrip("/")
+          secret = os.environ["PURGE_SECRET"]
+          before = os.environ.get("BEFORE_SHA") or ""
+          after = os.environ.get("AFTER_SHA") or "HEAD"
           image_ext = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".avif", ".ico")
 
+          if not before or before == "0" * 40:
+              # workflow_dispatch 或首推：退化为对比上一提交
+              try:
+                  before = subprocess.check_output(["git", "rev-parse", "HEAD^"], text=True).strip()
+              except subprocess.CalledProcessError:
+                  print("没有可对比的父提交，跳过")
+                  raise SystemExit(0)
+
           diff = subprocess.check_output(
-              ["git", "diff", "--name-only", "--diff-filter=D", "HEAD^", "HEAD", "--", "image/"],
+              ["git", "diff", "--name-only", "--diff-filter=D", before, after, "--", "image/"],
               text=True,
           )
           deleted = [
@@ -62,26 +67,27 @@ jobs:
               encoded = "/".join(urllib.parse.quote(part) for part in relative.split("/"))
               urls.append(f"{origin}/{encoded}")
 
-          print(f"将按 URL purge {len(urls)} 个缓存（不会清全站）：")
+          print(f"将通过 Worker Cache API purge {len(urls)} 个 URL：")
           for u in urls:
               print(f" - {u}")
 
-          def purge(chunk):
-              req = urllib.request.Request(
-                  f"https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache",
-                  data=json.dumps({"files": chunk}).encode(),
-                  headers={
-                      "Authorization": f"Bearer {token}",
-                      "Content-Type": "application/json",
-                  },
-                  method="POST",
-              )
+          req = urllib.request.Request(
+              f"{origin}/api/internal/purge",
+              data=json.dumps({"urls": urls}).encode(),
+              headers={
+                  "Authorization": f"Bearer {secret}",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          try:
               with urllib.request.urlopen(req) as resp:
                   body = json.load(resp)
-              if not body.get("success"):
-                  raise SystemExit(f"Cloudflare purge 失败: {body}")
-              print("ok", body.get("result"))
+          except urllib.error.HTTPError as e:
+              detail = e.read().decode("utf-8", "replace")
+              raise SystemExit(f"Worker purge 失败 HTTP {e.code}: {detail}") from e
 
-          for i in range(0, len(urls), 30):
-              purge(urls[i : i + 30])
+          if not body.get("ok"):
+              raise SystemExit(f"Worker purge 失败: {body}")
+          print("ok", json.dumps(body, ensure_ascii=False))
           PY

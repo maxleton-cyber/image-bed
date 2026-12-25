@@ -51,19 +51,30 @@ node scripts/generate-manifest.mjs
 
 ## 删除图片后立刻 404（只清对应 URL）
 
-删除 `image/` 下图片并推送到 `main` 后，工作流 [`.github/workflows/purge-deleted-images.yml`](.github/workflows/purge-deleted-images.yml) 会**仅 purge 被删图片的 CDN 链接**，不会 `Purge Everything`。
+删除 `image/` 下图片并推送到 `main` 后，工作流会调用 Worker 的 `/api/internal/purge`，在 **Workers Cache API** 里删除对应 URL（必要时再打 Zone Purge），**不会清全站**。
 
-请在仓库 **Settings → Secrets and variables → Actions** 添加：
+### 必配
 
-| Secret | 说明 |
-|--------|------|
-| `CLOUDFLARE_ZONE_ID` | 域名所在 Zone ID（Cloudflare 域名概览右侧） |
-| `CLOUDFLARE_API_TOKEN` | API Token，权限至少包含 **Zone → Cache Purge → Purge**（限定到该 Zone） |
+1. 用 Python 生成一个随机串作为 `PURGE_SECRET`（Worker 与 GitHub Actions **同名同值**）：
 
-说明：
-- 图片缓存在 **访问 URL**（`img.maxleton.top/...`）上；删除后 Actions 只 purge 这些 URL
-- **不要**依赖「缓存 GitHub raw 子请求」——那种缓存在 CF 里按 GitHub 地址存，purge 你的域名清不掉，会出现「仓库已删、链接仍 200」
-- 部署含 Cache API 的最新 `worker.js` 后，已删图片应立刻 404；若浏览器仍显示，用无痕窗口验证
+```bat
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+2. **Cloudflare Worker → Secrets** 增加：`PURGE_SECRET`  
+   可选（建议）：`CLOUDFLARE_ZONE_ID`、`CLOUDFLARE_API_TOKEN`（Zone → Cache Purge → Purge）
+3. **GitHub 仓库 → Settings → Secrets and variables → Actions** 增加：`PURGE_SECRET`（同上）
+4. 部署最新 [`worker.js`](worker.js)
+
+### 手动清掉已失效但仍能打开的链接
+
+Worker 部署后，在本机执行（把 SECRET 和 URL 换成你的）：
+
+```bat
+curl -X POST "https://img.maxleton.top/api/internal/purge" -H "Authorization: Bearer 你的PURGE_SECRET" -H "Content-Type: application/json" -d "{\"urls\":[\"https://img.maxleton.top/_private/26/12/9638262542412214b30682e90962972b.jpg\"]}"
+```
+
+说明：仅在 Cloudflare 控制台「按 URL 清除」往往清不掉 Workers `caches.default` 里的命中，必须走上述接口或等 Action 自动调用。
 
 ## GitHub Pages
 
