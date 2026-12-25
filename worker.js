@@ -248,19 +248,27 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-async function githubPutFile(env, repoPath, bytes, message) {
+function githubHeaders(env, accept = "application/vnd.github+json") {
   if (!env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN missing");
-  const api = `https://api.github.com/repos/${REPO}/contents/${repoPath
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/")}`;
-  const headers = {
+  return {
     Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-    Accept: "application/vnd.github+json",
+    Accept: accept,
     "Content-Type": "application/json",
     "User-Agent": "img-maxleton-worker",
     "X-GitHub-Api-Version": "2022-11-28",
   };
+}
+
+function githubContentsApi(repoPath) {
+  return `https://api.github.com/repos/${REPO}/contents/${repoPath
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+}
+
+async function githubPutFile(env, repoPath, bytes, message) {
+  const api = githubContentsApi(repoPath);
+  const headers = githubHeaders(env);
 
   let sha;
   const existing = await fetch(`${api}?ref=${BRANCH}`, { headers });
@@ -287,6 +295,115 @@ async function githubPutFile(env, repoPath, bytes, message) {
     throw new Error(`GitHub upload failed: ${res.status} ${text}`);
   }
   return res.json();
+}
+
+/** 读仓库内 JSON 文本（走 Contents API，不经过 raw CDN） */
+async function githubGetTextFile(env, repoPath) {
+  const api = `${githubContentsApi(repoPath)}?ref=${BRANCH}`;
+  const headers = githubHeaders(env);
+  const res = await fetch(api, { headers });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub read failed: ${res.status} ${text}`);
+  }
+  const body = await res.json();
+  if (body.encoding !== "base64" || typeof body.content !== "string") {
+    throw new Error("GitHub read returned unexpected payload");
+  }
+  const bin = atob(body.content.replace(/\n/g, ""));
+  const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+  return {
+    sha: body.sha,
+    text: new TextDecoder().decode(bytes),
+  };
+}
+
+/** 上传进图库后立刻改仓库内清单（给 Actions/静态备份用）；线上图库以 tree 实时清单为准 */
+async function upsertGalleryManifest(env, entry) {
+  const repoPath = "docs/images.json";
+  const current = await githubGetTextFile(env, repoPath);
+  let payload = { generatedAt: new Date().toISOString(), images: [] };
+  if (current?.text) {
+    try {
+      const parsed = JSON.parse(current.text);
+      if (Array.isArray(parsed)) payload.images = parsed;
+      else if (Array.isArray(parsed?.images)) payload.images = parsed.images;
+    } catch {
+      /* 损坏则重建 */
+    }
+  }
+
+  payload.images = payload.images.filter((item) => item?.path !== entry.path);
+  payload.images.unshift({
+    path: entry.path,
+    name: entry.name,
+    listed: true,
+    url: entry.url,
+  });
+  payload.generatedAt = new Date().toISOString();
+
+  const bytes = new TextEncoder().encode(`${JSON.stringify(payload, null, 2)}\n`);
+  await githubPutFile(env, repoPath, bytes, `Gallery: add ${entry.name}`);
+  return payload;
+}
+
+function galleryEntryFromRepoPath(repoPath) {
+  const relative = repoPath.replace(/^image\//, "");
+  const name = relative.split("/").pop() || repoPath;
+  return {
+    path: repoPath,
+    name,
+    listed: true,
+    url: `${CDN_ORIGIN}/${relative.split("/").map(encodeURIComponent).join("/")}`,
+  };
+}
+
+/**
+ * 按仓库 tree 实时生成图库清单：上传/删除后不用等 Actions，也不吃 raw CDN 缓存。
+ */
+async function buildLiveGalleryManifest(env) {
+  if (!env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN missing");
+  const api = `https://api.github.com/repos/${REPO}/git/trees/${BRANCH}?recursive=1`;
+  const res = await fetch(api, { headers: githubHeaders(env) });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub tree failed: ${res.status} ${text}`);
+  }
+  const body = await res.json();
+  if (body.truncated) {
+    throw new Error("GitHub tree truncated; gallery too large for recursive tree API");
+  }
+  const tree = Array.isArray(body.tree) ? body.tree : [];
+  const images = tree
+    .filter((node) => {
+      if (!node || node.type !== "blob" || typeof node.path !== "string") return false;
+      if (!node.path.startsWith("image/")) return false;
+      if (node.path.startsWith("image/_private/")) return false;
+      return IMAGE_EXT.test(node.path);
+    })
+    .map((node) => galleryEntryFromRepoPath(node.path))
+    .sort((a, b) => b.path.localeCompare(a.path));
+
+  return {
+    generatedAt: new Date().toISOString(),
+    source: "github-tree",
+    images,
+  };
+}
+
+function manifestResponse(payload) {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "CDN-Cache-Control": "no-store",
+      "Cloudflare-CDN-Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
+      "X-Manifest-Source": payload.source || "static",
+    },
+  });
 }
 
 async function purgeCdnUrls(env, urls) {
@@ -446,11 +563,29 @@ async function handleApi(request, env) {
       return json({ error: error instanceof Error ? error.message : "上传失败" }, 502);
     }
 
+    let manifestUpdated = false;
+    if (listed) {
+      try {
+        await upsertGalleryManifest(env, {
+          path: repoPath,
+          name: filename,
+          url: urlPath,
+        });
+        manifestUpdated = true;
+        // 清掉可能残留的清单/首页缓存，图库刷新即可看到
+        await purgeCdnUrls(env, [`${CDN_ORIGIN}/images.json`, `${CDN_ORIGIN}/`]);
+      } catch (error) {
+        // 图片已入库；清单失败时仍可由 Actions 兜底
+        console.error("manifest upsert failed", error);
+      }
+    }
+
     return json({
       ok: true,
       path: repoPath,
       name: filename,
       listed,
+      manifestUpdated,
       url: urlPath,
       html: `<img src="${urlPath}" alt="${filename}" />`,
       markdown: `![${filename}](${urlPath})`,
@@ -484,17 +619,27 @@ async function handleApi(request, env) {
 
 /**
  * 图片不走边缘长缓存、不用 caches.default。
- * 原因：Cache-Control: max-age=一年 时，CDN 可能直接 HIT 且不再执行 Worker，
- * 导致删库 + purge API / cache.delete 都无效（请求根本进不了 Worker）。
- * 每次回源 GitHub；仓库没有 → 立刻 404。
+ * 也不走 raw.githubusercontent.com（其 Fastly CDN 删文件后仍会长时间 200）。
+ * 改为 Contents API + application/vnd.github.raw：仓库删了立刻 404。
  */
-async function serveImage(request, url, pathname, ctx) {
-  const githubUrl = `${RAW_BASE}/image${pathname}?v=${ORIGIN_FETCH_VER}`;
-  const upstream = await fetch(githubUrl, {
-    cf: { cacheTtl: 0, cacheEverything: true },
+async function serveImage(request, url, pathname, ctx, env) {
+  const repoPath = `image${pathname}`;
+  const api = `${githubContentsApi(repoPath)}?ref=${BRANCH}`;
+
+  const headers = {
+    Accept: "application/vnd.github.raw",
+    "User-Agent": "img-maxleton-worker",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  // 有 token 时认证拉取，避免匿名限额，且与仓库状态实时一致
+  if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+
+  const upstream = await fetch(api, {
+    headers,
+    // 禁止把 GitHub API 响应写入 CF 边缘缓存，否则删图后仍可能长时间 200
+    cf: { cacheTtl: 0, cacheEverything: false },
   });
 
-  // 顺带清掉本机房可能残留的 Cache API 条目（全局毒化条目需一次 Purge Everything）
   ctx.waitUntil(
     caches.default.delete(new Request(`${url.origin}${pathname}`, { method: "GET" })),
   );
@@ -504,16 +649,15 @@ async function serveImage(request, url, pathname, ctx) {
       cacheControl: "no-store",
       cdnCacheControl: "no-store",
     });
-    res.headers.set("X-Image-Source", "origin-miss");
+    res.headers.set("X-Image-Source", "api-miss");
     return res;
   }
 
   const response = withCorsAndCache(upstream, {
-    // 禁止 CDN/浏览器长缓存，确保每次请求都进 Worker 并校验 GitHub
     cacheControl: "no-store",
     cdnCacheControl: "no-store",
   });
-  response.headers.set("X-Image-Source", "origin");
+  response.headers.set("X-Image-Source", "api");
   return response;
 }
 
@@ -538,7 +682,7 @@ export default {
     }
 
     if (IMAGE_EXT.test(pathname)) {
-      return serveImage(request, url, pathname, ctx);
+      return serveImage(request, url, pathname, ctx, env);
     }
 
     // GitHub raw 没有目录索引：/admin/ → /admin/index.html
@@ -548,6 +692,35 @@ export default {
       pathname = `${pathname}index.html`;
     } else if (!pathname.split("/").pop().includes(".")) {
       pathname = `${pathname}/index.html`;
+    }
+
+    // 图库清单：直接读 GitHub tree，上传/删除后刷新即可，不依赖 Actions / raw CDN
+    if (pathname === "/images.json") {
+      try {
+        const payload = await buildLiveGalleryManifest(env);
+        return manifestResponse(payload);
+      } catch (error) {
+        console.error("live manifest failed, falling back to repo file", error);
+        try {
+          const file = await githubGetTextFile(env, "docs/images.json");
+          if (!file?.text) throw new Error("images.json missing");
+          const parsed = JSON.parse(file.text);
+          const payload = Array.isArray(parsed)
+            ? { generatedAt: new Date().toISOString(), source: "repo-file", images: parsed }
+            : { ...parsed, source: "repo-file" };
+          return manifestResponse(payload);
+        } catch (fallbackError) {
+          return json(
+            {
+              error:
+                fallbackError instanceof Error
+                  ? fallbackError.message
+                  : "无法加载图库清单",
+            },
+            502,
+          );
+        }
+      }
     }
 
     const githubUrl = `${RAW_BASE}/docs${pathname}?v=${ORIGIN_FETCH_VER}`;

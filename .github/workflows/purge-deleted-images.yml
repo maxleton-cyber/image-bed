@@ -67,6 +67,9 @@ jobs:
               encoded = "/".join(urllib.parse.quote(part) for part in relative.split("/"))
               urls.append(f"{origin}/{encoded}")
 
+          # 顺带清图库清单与首页，避免删图后页面仍短暂展示旧条目
+          urls.extend([f"{origin}/images.json", f"{origin}/"])
+
           print(f"将通过 Worker Cache API purge {len(urls)} 个 URL：")
           for u in urls:
               print(f" - {u}")

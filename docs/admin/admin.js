@@ -174,7 +174,7 @@ uploadForm.addEventListener("submit", async (event) => {
     showMsg(
       uploadMsg,
       data.listed
-        ? "上传成功。清单刷新后会出现在图床网站。"
+        ? "上传成功。刷新图床首页即可看到（直链已可立即引用）。"
         : "上传成功。已隐藏，不会出现在图床网站，引用链接仍可用。",
       true,
     );

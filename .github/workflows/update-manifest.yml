@@ -28,9 +28,11 @@ jobs:
         run: node scripts/generate-manifest.mjs
 
       - name: Commit manifest if changed
+        id: commit
         run: |
           if git diff --quiet -- docs/images.json; then
             echo "No manifest changes"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
@@ -38,3 +40,19 @@ jobs:
           git add docs/images.json
           git commit -m "chore: refresh image gallery manifest"
           git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Purge CDN images.json
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          PURGE_SECRET: ${{ secrets.PURGE_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PURGE_SECRET:-}" ]; then
+            echo "未配置 PURGE_SECRET，跳过 purge（依赖 Worker 对 images.json 的 no-store）"
+            exit 0
+          fi
+          curl -fsS -X POST "https://img.maxleton.top/api/internal/purge" \
+            -H "Authorization: Bearer ${PURGE_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{"urls":["https://img.maxleton.top/images.json","https://img.maxleton.top/"]}'
