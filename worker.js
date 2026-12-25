@@ -259,10 +259,20 @@ function githubHeaders(env, accept = "application/vnd.github+json") {
   };
 }
 
+/** pathname 里非 ASCII 常已是 %XX；再 encode 会变成 %25XX，Contents API 就会 404 */
+function decodePathSegment(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 function githubContentsApi(repoPath) {
   return `https://api.github.com/repos/${REPO}/contents/${repoPath
     .split("/")
-    .map(encodeURIComponent)
+    .filter((seg) => seg.length > 0)
+    .map((seg) => encodeURIComponent(decodePathSegment(seg)))
     .join("/")}`;
 }
 
@@ -645,11 +655,19 @@ async function serveImage(request, url, pathname, ctx, env) {
   );
 
   if (!upstream.ok) {
-    const res = withCorsAndCache(upstream, {
-      cacheControl: "no-store",
-      cdnCacheControl: "no-store",
+    // 不要把 GitHub API 的 JSON 错误原文转给浏览器，避免误以为仓库文件真的没了
+    const res = new Response("Not Found", {
+      status: upstream.status === 404 ? 404 : upstream.status,
+      statusText: upstream.statusText,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "CDN-Cache-Control": "no-store",
+        "Cloudflare-CDN-Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+        "X-Image-Source": "api-miss",
+      },
     });
-    res.headers.set("X-Image-Source", "api-miss");
     return res;
   }
 
