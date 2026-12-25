@@ -61,8 +61,9 @@ node scripts/generate-manifest.mjs
 | `CLOUDFLARE_API_TOKEN` | API Token，权限至少包含 **Zone → Cache Purge → Purge**（限定到该 Zone） |
 
 说明：
-- Worker 已改为：图片 **200** 才长缓存，**404 不缓存**，删除并 purge 后新请求会马上 404
-- 若浏览器之前打开过该图，本地可能仍有缓存，强刷或无痕窗口可验证边缘已 404
+- 图片缓存在 **访问 URL**（`img.maxleton.top/...`）上；删除后 Actions 只 purge 这些 URL
+- **不要**依赖「缓存 GitHub raw 子请求」——那种缓存在 CF 里按 GitHub 地址存，purge 你的域名清不掉，会出现「仓库已删、链接仍 200」
+- 部署含 Cache API 的最新 `worker.js` 后，已删图片应立刻 404；若浏览器仍显示，用无痕窗口验证
 
 ## GitHub Pages
 

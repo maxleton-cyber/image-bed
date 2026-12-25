@@ -14,8 +14,10 @@
  */
 const REPO = "maxleton-cyber/image-bed";
 const BRANCH = "main";
-const RAW_BASE = `https://raw.githubusercontent.com/${REPO}/refs/heads/${BRANCH}`;
+const RAW_BASE = `https://raw.githubusercontent.com/${REPO}/${BRANCH}`;
 const CDN_ORIGIN = "https://img.maxleton.top";
+// 拉取 GitHub 时带上版本号，避开旧的「按 GitHub URL 缓存」毒化条目（那种缓存 purge 你的域名清不掉）
+const ORIGIN_FETCH_VER = "3";
 
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|svg|bmp|avif|ico)$/i;
 const UPLOAD_EXT = /\.(jpe?g|png|gif|webp|svg|bmp|avif)$/i;
@@ -407,8 +409,43 @@ async function handleApi(request, env) {
   return json({ error: "Not found" }, 404);
 }
 
+/**
+ * 图片缓存必须挂在「访问 URL」(img.maxleton.top/...) 上，
+ * 不能用 cf.cacheTtl 去缓存 GitHub raw 子请求——否则 purge 你的域名清不掉，删库后仍 200。
+ */
+async function serveImage(request, url, pathname, ctx) {
+  const cache = caches.default;
+  const cacheKey = new Request(`${url.origin}${pathname}`, { method: "GET" });
+
+  if (request.method === "GET" || request.method === "HEAD") {
+    const hit = await cache.match(cacheKey);
+    if (hit) return hit;
+  }
+
+  const githubUrl = `${RAW_BASE}/image${pathname}?v=${ORIGIN_FETCH_VER}`;
+  const upstream = await fetch(githubUrl, {
+    // 禁止按 GitHub URL 做边缘长缓存
+    cf: { cacheTtl: 0, cacheEverything: true },
+  });
+
+  if (!upstream.ok) {
+    return withCorsAndCache(upstream, {
+      cacheControl: "no-store",
+    });
+  }
+
+  const response = withCorsAndCache(upstream, {
+    cacheControl: "public, max-age=31536000",
+  });
+
+  if (request.method === "GET") {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  return response;
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     let pathname = url.pathname;
 
@@ -428,24 +465,7 @@ export default {
     }
 
     if (IMAGE_EXT.test(pathname)) {
-      const githubUrl = `${RAW_BASE}/image${pathname}${url.search}`;
-      // 仅缓存成功响应；404 不进长缓存，删除并 purge 后可立刻失效
-      const upstream = await fetch(githubUrl, {
-        cf: {
-          cacheTtl: 31536000,
-          cacheTtlByStatus: { "200-299": 31536000, "404": 0, "500-599": 0 },
-          cacheEverything: true,
-        },
-      });
-      if (!upstream.ok) {
-        return withCorsAndCache(upstream, {
-          cacheControl: "no-store",
-        });
-      }
-      return withCorsAndCache(upstream, {
-        // 不用 immutable，便于删除后浏览器侧也能重新校验
-        cacheControl: "public, max-age=31536000",
-      });
+      return serveImage(request, url, pathname, ctx);
     }
 
     // GitHub raw 没有目录索引：/admin/ → /admin/index.html
@@ -457,7 +477,7 @@ export default {
       pathname = `${pathname}/index.html`;
     }
 
-    const githubUrl = `${RAW_BASE}/docs${pathname}${url.search}`;
+    const githubUrl = `${RAW_BASE}/docs${pathname}?v=${ORIGIN_FETCH_VER}`;
     const upstream = await fetch(githubUrl, {
       cf: { cacheTtl: 60, cacheEverything: true },
     });
