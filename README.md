@@ -49,6 +49,21 @@ node scripts/generate-manifest.mjs
 
 推送到 `main` 且变更了 `image/**`（含后台上传提交）时，Actions 会自动重写并提交 `docs/images.json`。
 
+## 删除图片后立刻 404（只清对应 URL）
+
+删除 `image/` 下图片并推送到 `main` 后，工作流 [`.github/workflows/purge-deleted-images.yml`](.github/workflows/purge-deleted-images.yml) 会**仅 purge 被删图片的 CDN 链接**，不会 `Purge Everything`。
+
+请在仓库 **Settings → Secrets and variables → Actions** 添加：
+
+| Secret | 说明 |
+|--------|------|
+| `CLOUDFLARE_ZONE_ID` | 域名所在 Zone ID（Cloudflare 域名概览右侧） |
+| `CLOUDFLARE_API_TOKEN` | API Token，权限至少包含 **Zone → Cache Purge → Purge**（限定到该 Zone） |
+
+说明：
+- Worker 已改为：图片 **200** 才长缓存，**404 不缓存**，删除并 purge 后新请求会马上 404
+- 若浏览器之前打开过该图，本地可能仍有缓存，强刷或无痕窗口可验证边缘已 404
+
 ## GitHub Pages
 
 推送 `docs/**` 到 `main` 后，Actions 工作流 [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) 会部署站点。
