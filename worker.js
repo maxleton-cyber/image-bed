@@ -34,6 +34,13 @@ const CONTENT_TYPES = {
   ".js": "application/javascript; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
   ".svg": "image/svg+xml",
   ".txt": "text/plain; charset=utf-8",
   ".xml": "application/xml; charset=utf-8",
@@ -671,11 +678,14 @@ async function serveImage(request, url, pathname, ctx, env) {
     return res;
   }
 
+  // Contents API 会带 application/vnd.github.raw，浏览器会当成附件下载；按扩展名改回 image/*
   const response = withCorsAndCache(upstream, {
     cacheControl: "no-store",
     cdnCacheControl: "no-store",
+    contentType: contentTypeFor(pathname),
   });
   response.headers.set("X-Image-Source", "api");
+  response.headers.delete("Content-Disposition");
   return response;
 }
 
