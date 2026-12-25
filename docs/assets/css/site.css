@@ -79,9 +79,22 @@ body {
 }
 
 .mast__line {
-  margin: 0.55rem 0 0.9rem;
+  margin: 0.55rem 0 0;
   color: var(--mute);
   font-size: 0.95rem;
+}
+
+.notice {
+  margin: 0.7rem 0 0.95rem;
+  max-width: 40rem;
+  color: var(--mute);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.notice strong {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .rail {
